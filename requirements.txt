@@ -1,0 +1,5 @@
+PyQt6>=6.7
+Jinja2>=3.1
+shioaji==1.7.7
+keyring>=25
+pytest>=8.0

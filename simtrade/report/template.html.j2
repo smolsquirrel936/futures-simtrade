@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交易報表 {{ start }} ~ {{ end }}</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #677086; --line: #e3e6ec;
+    --head: #2f3b52; --profit: #d62828; --loss: #11883a; --accent: #3a5ba0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171d; --panel: #1d2129; --text: #e6e8ee; --muted: #9aa3b5; --line: #2e3440;
+            --head: #262d3a; --profit: #ff5c5c; --loss: #3ecf6e; --accent: #7fa2ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.55 "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 16px 60px; }
+  header h1 { margin: 0 0 4px; font-size: 24px; }
+  header p { margin: 0; color: var(--muted); }
+  nav { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 8px; font-size: 13px; }
+  nav a { color: var(--accent); text-decoration: none; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+            padding: 18px 20px; margin-top: 18px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .card.big .v { font-size: 26px; }
+  .profit { color: var(--profit); }
+  .loss { color: var(--loss); }
+  .muted { color: var(--muted); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { background: var(--head); color: #fff; font-weight: 600; text-align: left; position: sticky; top: 0; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable::after { content: " ↕"; opacity: .45; font-size: 11px; }
+  td.n, th.n { text-align: right; }
+  tr.total td { font-weight: 700; border-bottom: 2px solid var(--line); }
+  tr.daystart td { border-top: 2px solid var(--line); }
+  svg { width: 100%; height: auto; display: block; }
+  svg .grid { stroke: var(--line); }
+  svg .zero { stroke: var(--muted); stroke-dasharray: 4 4; }
+  svg .axis { fill: var(--muted); font-size: 12px; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px;
+         border: 1px solid var(--line); }
+  .note { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
+  .kchart { position: relative; margin-top: 8px; user-select: none; }
+  .kchart canvas { display: block; width: 100%; cursor: crosshair; }
+  .ktip { position: absolute; display: none; pointer-events: none; z-index: 2; white-space: nowrap;
+          background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px;
+          font-size: 12px; line-height: 1.6; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .empty { color: var(--muted); padding: 8px 0; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>交易報表</h1>
+  <p>交易日 {{ start }} ～ {{ end }}　·　{{ product_label }}　·　產生時間 {{ generated.strftime('%Y-%m-%d %H:%M:%S') }}</p>
+</header>
+<nav>
+  <a href="#summary">總覽</a><a href="#curve">累計損益曲線</a><a href="#kline">K 線與買賣點</a><a href="#daily">每日損益</a>
+  <a href="#product">商品別</a><a href="#trades">平倉明細</a><a href="#fills">成交明細</a>
+  <a href="#orders">委託紀錄</a><a href="#flows">資金異動</a>
+</nav>
+
+{% set s = summary %}
+<section id="summary">
+  <h2>總覽</h2>
+  <div class="cards">
+    <div class="card big"><div class="k">淨損益</div><div class="v {{ s.net|pnl }}">{{ s.net|money }}</div></div>
+    <div class="card"><div class="k">毛損益</div><div class="v {{ s.gross|pnl }}">{{ s.gross|money }}</div></div>
+    <div class="card"><div class="k">手續費</div><div class="v">{{ s.commission|money }}</div></div>
+    <div class="card"><div class="k">期交稅</div><div class="v">{{ s.tax|money }}</div></div>
+    <div class="card"><div class="k">平倉筆數</div><div class="v">{{ s.trades }}</div></div>
+    <div class="card"><div class="k">成交口數</div><div class="v">{{ s.contracts }}</div></div>
+    <div class="card"><div class="k">勝率</div><div class="v">{{ s.win_rate|pct }}</div></div>
+    <div class="card"><div class="k">獲利因子</div><div class="v">{{ s.profit_factor|ratio }}</div></div>
+    <div class="card"><div class="k">平均獲利</div><div class="v profit">{{ s.avg_win|money }}</div></div>
+    <div class="card"><div class="k">平均虧損</div><div class="v loss">{{ s.avg_loss|money }}</div></div>
+    <div class="card"><div class="k">最大獲利</div><div class="v profit">{{ s.largest_win|money }}</div></div>
+    <div class="card"><div class="k">最大虧損</div><div class="v loss">{{ s.largest_loss|money }}</div></div>
+    <div class="card"><div class="k">最大回撤</div><div class="v {{ (-s.max_drawdown)|pnl }}">{{ s.max_drawdown|money }}</div></div>
+  </div>
+  <p class="note">損益以平倉為準（先進先出配對）。每筆平倉的手續費與期交稅包含開倉與平倉兩邊，計入平倉當日。紅色為獲利，綠色為虧損。</p>
+</section>
+
+<section id="curve">
+  <h2>累計損益曲線</h2>
+  {% if chart %}{{ chart|safe }}{% else %}<div class="empty">此期間無平倉紀錄。</div>{% endif %}
+</section>
+
+<section id="kline">
+  <h2>K 線與買賣點 <span class="muted">（{{ interval }} 分 K）</span></h2>
+  {% if klines %}
+  <p class="note">滾輪縮放、拖曳平移、雙擊顯示全部；滑鼠停留顯示明細。▲ 買進、▼ 賣出；實心為新倉，空心為平倉。虛線為交易日／盤別的起點。</p>
+  {% for k in klines %}
+  <h3>{{ k.title }}</h3>
+  {% if not k.has_bars %}<p class="note">此期間沒有記錄到 K 線資料，只顯示買賣點。</p>{% endif %}
+  <div class="kchart"><canvas></canvas><div class="ktip"></div><script type="application/json">{{ k.json|safe }}</script></div>
+  {% endfor %}
+  {% else %}<div class="empty">此期間沒有 K 線資料，也沒有成交。</div>{% endif %}
+</section>
+
+<section id="daily">
+  <h2>每日損益</h2>
+  {% if daily %}
+  <div class="scroll"><table>
+    <thead><tr><th>交易日</th><th>盤別</th><th class="n">平倉筆數</th><th class="n">成交口數</th>
+      <th class="n">毛損益</th><th class="n">手續費＋稅</th><th class="n">淨損益</th></tr></thead>
+    <tbody>
+    {% for d in daily %}
+      {% for r in d.sessions %}
+      <tr{% if loop.first %} class="daystart"{% endif %}>
+        <td>{% if loop.first %}{{ d.day }}{% endif %}</td><td>{{ r.session }}</td>
+        <td class="n">{{ r.trades }}</td><td class="n">{{ r.contracts }}</td>
+        <td class="n {{ r.gross|pnl }}">{{ r.gross|money }}</td>
+        <td class="n">{{ (r.commission + r.tax)|money }}</td>
+        <td class="n {{ r.net|pnl }}">{{ r.net|money }}</td></tr>
+      {% endfor %}
+      {% set t = d.total %}
+      <tr class="total"><td></td><td>合計</td><td class="n">{{ t.trades }}</td><td class="n">{{ t.contracts }}</td>
+        <td class="n {{ t.gross|pnl }}">{{ t.gross|money }}</td><td class="n">{{ (t.commission + t.tax)|money }}</td>
+        <td class="n {{ t.net|pnl }}">{{ t.net|money }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="note">夜盤 (15:00–05:00) 歸屬於次一營業日，因此每個交易日先列夜盤、再列日盤。</p>
+  {% else %}<div class="empty">此期間無交易。</div>{% endif %}
+</section>
+
+<section id="product">
+  <h2>商品別</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>商品</th><th class="n">平倉筆數</th><th class="n">成交口數</th><th class="n">勝率</th>
+      <th class="n">獲利因子</th><th class="n">毛損益</th><th class="n">手續費＋稅</th><th class="n">淨損益</th>
+      <th class="n">最大回撤</th></tr></thead>
+    <tbody>
+    {% for p in by_product %}
+      <tr><td>{{ p.name }} ({{ p.product }})</td><td class="n">{{ p.trades }}</td><td class="n">{{ p.contracts }}</td>
+        <td class="n">{{ p.win_rate|pct }}</td><td class="n">{{ p.profit_factor|ratio }}</td>
+        <td class="n {{ p.gross|pnl }}">{{ p.gross|money }}</td><td class="n">{{ (p.commission + p.tax)|money }}</td>
+        <td class="n {{ p.net|pnl }}">{{ p.net|money }}</td><td class="n">{{ p.max_drawdown|money }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section id="trades">
+  <h2>平倉明細 <span class="muted">({{ trades|length }})</span></h2>
+  {% if trades %}
+  <div class="scroll"><table class="sortable">
+    <thead><tr><th>開倉時間</th><th>平倉時間</th><th>交易日</th><th>盤別</th><th>合約</th><th>方向</th>
+      <th class="n">口數</th><th class="n">開倉價</th><th class="n">平倉價</th><th class="n">點數</th>
+      <th class="n">毛損益</th><th class="n">手續費</th><th class="n">期交稅</th><th class="n">淨損益</th><th>備註</th></tr></thead>
+    <tbody>
+    {% for t in trades %}
+      <tr><td>{{ t.open_time.strftime('%m-%d %H:%M:%S') }}</td><td>{{ t.close_time.strftime('%m-%d %H:%M:%S') }}</td>
+        <td>{{ t.trading_day }}</td><td>{{ t.session.value }}</td><td>{{ t.contract_code }}</td>
+        <td>{{ t.side|direction }}</td><td class="n">{{ t.qty }}</td>
+        <td class="n">{{ t.open_price|money }}</td><td class="n">{{ t.close_price|money }}</td>
+        <td class="n {{ t.points|pnl }}" data-v="{{ t.points }}">{{ '%+d'|format(t.points) }}</td>
+        <td class="n {{ t.gross|pnl }}" data-v="{{ t.gross }}">{{ t.gross|money }}</td>
+        <td class="n">{{ t.commission|money }}</td><td class="n">{{ t.tax|money }}</td>
+        <td class="n {{ t.net|pnl }}" data-v="{{ t.net }}">{{ t.net|money }}</td>
+        <td>{% if t.tag.name != 'NORMAL' %}<span class="tag">{{ t.tag.value }}</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<div class="empty">此期間無平倉紀錄。</div>{% endif %}
+</section>
+
+<section id="fills">
+  <h2>成交明細 <span class="muted">({{ fills|length }})</span></h2>
+  {% if fills %}
+  <div class="scroll"><table class="sortable">
+    <thead><tr><th>時間</th><th>交易日</th><th>盤別</th><th>合約</th><th>買賣</th><th class="n">價格</th>
+      <th class="n">口數</th><th>新/平</th><th class="n">手續費</th><th class="n">期交稅</th><th>備註</th></tr></thead>
+    <tbody>
+    {% for f in fills %}
+      <tr><td>{{ f.time.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ f.trading_day }}</td><td>{{ f.session.value }}</td>
+        <td>{{ f.contract_code }}</td><td class="{{ 'profit' if f.side.name == 'BUY' else 'loss' }}">{{ f.side.value }}</td>
+        <td class="n">{{ f.price|money }}</td><td class="n">{{ f.qty }}</td>
+        <td>{% if f.open_qty and f.close_qty %}平 {{ f.close_qty }}／新 {{ f.open_qty }}{% elif f.close_qty %}平{% else %}新{% endif %}</td>
+        <td class="n">{{ f.commission|money }}</td><td class="n">{{ f.tax|money }}</td>
+        <td>{% if f.tag.name != 'NORMAL' %}<span class="tag">{{ f.tag.value }}</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<div class="empty">此期間無成交。</div>{% endif %}
+</section>
+
+<section id="orders">
+  <h2>委託紀錄 <span class="muted">({{ orders|length }})</span></h2>
+  {% if orders %}
+  <div class="scroll"><table class="sortable">
+    <thead><tr><th class="n">序號</th><th>時間</th><th>交易日</th><th>盤別</th><th>合約</th><th>類別</th><th>買賣</th>
+      <th class="n">價格</th><th class="n">委託量</th><th class="n">成交量</th><th>狀態</th><th>說明</th></tr></thead>
+    <tbody>
+    {% for o in orders %}
+      <tr><td class="n">{{ o.id }}</td><td>{{ o.time.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ o.trading_day }}</td>
+        <td>{{ o.session.value }}</td><td>{{ o.contract_code }}</td><td>{{ o.type.value }}</td>
+        <td class="{{ 'profit' if o.side.name == 'BUY' else 'loss' }}">{{ o.side.value }}</td>
+        <td class="n">{{ order_price(o) }}</td><td class="n">{{ o.qty }}</td><td class="n">{{ o.filled_qty }}</td>
+        <td>{{ o.status.value }}</td>
+        <td>{{ o.reason }}{% if o.parent_id %}{{ '；' if o.reason }}由觸價單 #{{ o.parent_id }} 觸發{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<div class="empty">此期間無委託。</div>{% endif %}
+</section>
+
+<section id="flows">
+  <h2>資金異動</h2>
+  {% if flows %}
+  <div class="scroll"><table>
+    <thead><tr><th>時間</th><th>類別</th><th class="n">金額</th><th class="n">異動後帳戶餘額</th></tr></thead>
+    <tbody>
+    {% for c in flows %}
+      <tr><td>{{ c.time.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ c.kind }}</td>
+        <td class="n">{{ c.amount|money }}</td><td class="n">{{ c.balance_after|money }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<div class="empty">此期間無資金異動。</div>{% endif %}
+</section>
+</main>
+<script>
+// Click a column header to sort; numeric cells sort by data-v or their digits.
+document.querySelectorAll("table.sortable").forEach(table => {
+  table.querySelectorAll("th").forEach((th, col) => {
+    th.classList.add("sortable");
+    let asc = true;
+    th.addEventListener("click", () => {
+      const body = table.tBodies[0];
+      const key = td => {
+        if (td.dataset.v !== undefined) return parseFloat(td.dataset.v);
+        const t = td.textContent.trim();
+        const n = parseFloat(t.replace(/[^0-9.+-]/g, ""));
+        return /^[+-]?[0-9,]+(\.[0-9]+)?$/.test(t) && !isNaN(n) ? n : t;
+      };
+      const rows = Array.from(body.rows).sort((a, b) => {
+        const x = key(a.cells[col]), y = key(b.cells[col]);
+        const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "zh-Hant");
+        return asc ? c : -c;
+      });
+      asc = !asc;
+      rows.forEach(r => body.appendChild(r));
+    });
+  });
+});
+
+// K-line charts. Slot = [label "MM-DD HH:MM", trading day, session, open, high, low, close, volume];
+// open..volume are null when no bar was recorded for that slot (marks only).
+(function () {
+  const css = getComputedStyle(document.documentElement);
+  const v = name => css.getPropertyValue(name).trim();
+  const fmt = n => Number(n).toLocaleString("en-US");
+  const O = 3, HI = 4, LO = 5, C = 6, VOL = 7, H = 420, SHOW = 240, MIN_SLOTS = 10;
+  const PAD = {l: 6, r: 66, t: 24, b: 26};
+
+  document.querySelectorAll(".kchart").forEach(box => {
+    const data = JSON.parse(box.querySelector("script").textContent);
+    const canvas = box.querySelector("canvas"), tip = box.querySelector(".ktip");
+    const g = canvas.getContext("2d");
+    const S = data.slots, N = S.length;
+    const byIdx = {};
+    data.marks.forEach(m => (byIdx[m.i] = byIdx[m.i] || []).push(m));
+    let from = Math.max(0, N - SHOW), to = N, hover = -1, drag = null;
+
+    const width = () => box.clientWidth;
+    const step = () => (width() - PAD.l - PAD.r) / (to - from);
+    const xOf = i => PAD.l + (i - from + 0.5) * step();
+    const idxAt = px => from + Math.floor((px - PAD.l) / step());
+    function setView(f, n) {
+      n = Math.max(Math.min(n, N), Math.min(MIN_SLOTS, N));
+      from = Math.max(0, Math.min(N - n, f));
+      to = from + n;
+    }
+    function priceRange() {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = from; i < to; i++) {
+        if (S[i][O] !== null) { lo = Math.min(lo, S[i][LO]); hi = Math.max(hi, S[i][HI]); }
+        (byIdx[i] || []).forEach(m => { lo = Math.min(lo, m.p); hi = Math.max(hi, m.p); });
+      }
+      if (lo === Infinity) { lo = 0; hi = 1; }
+      const pad = Math.max((hi - lo) * 0.15, 4);
+      return [lo - pad, hi + pad];
+    }
+    function niceStep(span) {
+      const raw = span / 5, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+      for (const k of [1, 2, 5, 10]) if (k * mag >= raw) return k * mag;
+      return 10 * mag;
+    }
+    function triangle(cx, cy, r, upward, color, solid) {
+      g.beginPath();
+      if (upward) { g.moveTo(cx, cy - r); g.lineTo(cx + r, cy + r); g.lineTo(cx - r, cy + r); }
+      else { g.moveTo(cx, cy + r); g.lineTo(cx + r, cy - r); g.lineTo(cx - r, cy - r); }
+      g.closePath();
+      if (solid) { g.fillStyle = color; g.fill(); }
+      else { g.fillStyle = v("--panel"); g.fill(); g.strokeStyle = color; g.lineWidth = 1.5; g.stroke(); g.lineWidth = 1; }
+    }
+
+    function draw() {
+      const w = width(), dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(H * dpr)) {
+        canvas.width = Math.round(w * dpr); canvas.height = Math.round(H * dpr);
+        canvas.style.height = H + "px";
+      }
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, H);
+      const [lo, hi] = priceRange(), plotH = H - PAD.t - PAD.b, right = w - PAD.r, st = step();
+      const y = p => PAD.t + (hi - p) / (hi - lo) * plotH;
+      g.font = "12px sans-serif"; g.lineWidth = 1;
+
+      // price grid and labels
+      const ps = niceStep(hi - lo);
+      g.strokeStyle = v("--line"); g.fillStyle = v("--muted"); g.textAlign = "left"; g.textBaseline = "middle";
+      for (let p = Math.ceil(lo / ps) * ps; p <= hi; p += ps) {
+        const yy = Math.round(y(p)) + 0.5;
+        g.beginPath(); g.moveTo(PAD.l, yy); g.lineTo(right, yy); g.stroke();
+        g.fillText(fmt(p), right + 6, yy);
+      }
+      // trading day / session starts
+      const sessionLabel = i => S[i][1].slice(5).replace("-", "/") + " " + S[i][2];
+      const startsSession = i => i === 0 || S[i][1] !== S[i - 1][1] || S[i][2] !== S[i - 1][2];
+      let firstLineX = Infinity;
+      g.setLineDash([4, 4]); g.textBaseline = "top";
+      for (let i = from; i < to; i++) {
+        if (startsSession(i)) {
+          const xx = Math.round(xOf(i) - st / 2) + 0.5;
+          firstLineX = Math.min(firstLineX, xx);
+          g.beginPath(); g.moveTo(xx, 2); g.lineTo(xx, H - PAD.b); g.stroke();
+          g.fillText(sessionLabel(i), xx + 4, 4);
+        }
+      }
+      g.setLineDash([]);
+      // the view starts mid-session: name that session at the left edge too
+      if (!startsSession(from) && firstLineX - PAD.l > 100) g.fillText(sessionLabel(from), PAD.l + 4, 4);
+      // time labels
+      g.textAlign = "center"; g.textBaseline = "top";
+      const every = Math.max(1, Math.ceil(70 / st));
+      for (let i = from; i < to; i++) if (i % every === 0) g.fillText(S[i][0].slice(6), xOf(i), H - PAD.b + 7);
+      // candles: red = close >= open, green = close < open (Taiwan colours)
+      const bw = Math.max(1, Math.min(st * 0.7, 14));
+      for (let i = from; i < to; i++) {
+        const s = S[i];
+        if (s[O] === null) continue;
+        g.strokeStyle = g.fillStyle = v(s[C] >= s[O] ? "--profit" : "--loss");
+        const xx = Math.round(xOf(i)) + 0.5;
+        g.beginPath(); g.moveTo(xx, y(s[HI])); g.lineTo(xx, y(s[LO])); g.stroke();
+        const top = y(Math.max(s[O], s[C])), bottom = y(Math.min(s[O], s[C]));
+        g.fillRect(xOf(i) - bw / 2, top, bw, Math.max(1, bottom - top));
+      }
+      // buy marks below the candle, sell marks above; stacked when several share a slot
+      const r = Math.max(4, Math.min(7, st * 0.6));
+      for (let i = from; i < to; i++) {
+        const list = byIdx[i];
+        if (!list) continue;
+        const s = S[i];
+        let nb = 0, ns = 0;
+        list.forEach(m => {
+          const color = v(m.b ? "--profit" : "--loss");
+          if (m.b) triangle(xOf(i), (s[O] !== null ? y(s[LO]) : y(m.p)) + 4 + r + nb++ * (2 * r + 3), r, true, color, m.open);
+          else triangle(xOf(i), (s[O] !== null ? y(s[HI]) : y(m.p)) - 4 - r - ns++ * (2 * r + 3), r, false, color, m.open);
+        });
+      }
+      // crosshair
+      if (hover >= from && hover < to) {
+        const xx = Math.round(xOf(hover)) + 0.5;
+        g.strokeStyle = v("--muted"); g.setLineDash([2, 3]);
+        g.beginPath(); g.moveTo(xx, PAD.t); g.lineTo(xx, H - PAD.b); g.stroke();
+        g.setLineDash([]);
+      }
+    }
+
+    function showTip(ev) {
+      if (hover < 0) { tip.style.display = "none"; return; }
+      const s = S[hover];
+      let html = `<b>${s[1]} ${s[2]}　${s[0].slice(6)}</b>`;
+      if (s[O] !== null) html += `<br>開 ${fmt(s[O])}　高 ${fmt(s[HI])}　低 ${fmt(s[LO])}　收 ${fmt(s[C])}　量 ${fmt(s[VOL])}`;
+      (byIdx[hover] || []).forEach(m => {
+        html += `<br><span class="${m.b ? "profit" : "loss"}">${m.b ? "▲ 買" : "▼ 賣"}</span> ${m.t.slice(6)}　`
+              + `${m.q}口 @${fmt(m.p)}　${m.oc}${m.tag ? "（" + m.tag + "）" : ""}`;
+        if (m.pnl !== null) html += `　損益 <span class="${m.pnl > 0 ? "profit" : m.pnl < 0 ? "loss" : ""}">${fmt(m.pnl)}</span>`;
+      });
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      tip.style.left = Math.min(ev.offsetX + 14, box.clientWidth - tip.offsetWidth - 4) + "px";
+      tip.style.top = Math.max(0, ev.offsetY - tip.offsetHeight - 10) + "px";
+    }
+
+    canvas.addEventListener("wheel", e => {
+      e.preventDefault();
+      const n = to - from, anchor = Math.max(from, Math.min(to - 1, idxAt(e.offsetX)));
+      const nn = Math.round(n * (e.deltaY > 0 ? 1.25 : 0.8));
+      setView(Math.round(anchor - (anchor - from) / n * nn), nn);
+      draw();
+    }, {passive: false});
+    canvas.addEventListener("mousedown", e => { drag = {x: e.offsetX, from: from}; });
+    window.addEventListener("mouseup", () => { drag = null; });
+    canvas.addEventListener("mousemove", e => {
+      if (drag) {
+        setView(drag.from + Math.round((drag.x - e.offsetX) / step()), to - from);
+        hover = -1; tip.style.display = "none";
+      } else {
+        hover = idxAt(e.offsetX);
+        if (hover < from || hover >= to) hover = -1;
+        showTip(e);
+      }
+      draw();
+    });
+    canvas.addEventListener("mouseleave", () => { hover = -1; tip.style.display = "none"; draw(); });
+    canvas.addEventListener("dblclick", () => { setView(0, N); draw(); });
+    window.addEventListener("resize", draw);
+    draw();
+  });
+})();
+</script>
+</body>
+</html>
