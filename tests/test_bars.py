@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date, datetime
 
 from simtrade.core.calendar import TradingCalendar
@@ -123,11 +124,18 @@ def test_report_contains_kline_section():
     base = (list(eng.orders.values()), acct.fills, acct.closed_trades, acct.cash_flows, eng.specs)
     day = date(2026, 11, 26)
 
-    with_bars = build_report(ReportInput(*base, [bar(0, 1, 2, 0, 1)]), day, day, None, datetime(2026, 11, 26), 15)
-    assert 'class="kchart"' in with_bars and "15 分 K" in with_bars and "只顯示買賣點" not in with_bars
+    with_bars = build_report(ReportInput(*base, [bar(0, 1, 2, 0, 1)]), day, day, datetime(2026, 11, 26))
+    assert 'class="kchart"' in with_bars and "只顯示買賣點" not in with_bars
+    # a switch beside the chart for every interval, the default one pressed
+    assert [m.group(1) for m in re.finditer(r'data-iv="(\d+)"', with_bars)] == ["1", "5", "15", "60"]
+    assert 'data-iv="5" aria-pressed="true"' in with_bars
+    embedded = re.search(r'<script type="application/json">(.*?)</script>', with_bars).group(1)
+    data = json.loads(embedded)
+    assert data["default"] == 5 and sorted(map(int, data["charts"])) == [1, 5, 15, 60]
+    assert all(c["marks"] for c in data["charts"].values())
 
-    no_bars = build_report(ReportInput(*base), day, day, None, datetime(2026, 11, 26))
+    no_bars = build_report(ReportInput(*base), day, day, datetime(2026, 11, 26))
     assert 'class="kchart"' in no_bars and "此期間沒有記錄到 K 線資料，只顯示買賣點" in no_bars
 
-    empty = build_report(ReportInput([], [], [], [], eng.specs), day, day, None, datetime(2026, 11, 26))
-    assert 'class="kchart"' not in empty and "此期間沒有 K 線資料，也沒有成交" in empty
+    empty = build_report(ReportInput([], [], [], [], eng.specs), day, day, datetime(2026, 11, 26))
+    assert 'class="kchart"' not in empty and "此期間沒有成交" in empty

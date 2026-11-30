@@ -219,6 +219,11 @@ class Storage:
         if eng is None:
             return
         acct = eng.account
+        if self._records_removed(eng):  # account reset: rewrite the record tables from scratch
+            for table in ("orders", "fills", "closed_trades", "cash_flows"):
+                self.conn.execute(f"DELETE FROM {table}")
+            self._saved_orders = {}
+            self._saved_counts = dict.fromkeys(self._saved_counts, 0)
         for o in eng.orders.values():
             if self._saved_orders.get(o.id) != _order_state(o):
                 self._insert("orders", o)
@@ -244,6 +249,14 @@ class Storage:
         self.conn.execute(
             f"INSERT OR REPLACE INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
             [_to_db(getattr(obj, n)) for n in names])
+
+    def _records_removed(self, eng: TradingEngine) -> bool:
+        """Records only grow, except when the account is reset."""
+        acct = eng.account
+        return (any(o not in eng.orders for o in self._saved_orders)
+                or len(acct.fills) < self._saved_counts["fills"]
+                or len(acct.closed_trades) < self._saved_counts["closed_trades"]
+                or len(acct.cash_flows) < self._saved_counts["cash_flows"])
 
     def _mark_saved(self, eng: TradingEngine) -> None:
         acct = eng.account

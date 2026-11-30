@@ -60,6 +60,7 @@
 |---|---|
 | 委託 | 與上次寫入時的 `(status, filled_qty, reason)` 比較，不同就 `INSERT OR REPLACE` |
 | 成交、平倉、資金異動 | 只增不減的清單，寫入上次之後新增的項目 |
+| 帳戶重置 | 已寫入的委託不在引擎中、或清單比上次寫入時短：清空委託、成交、平倉、資金異動四張表後全部重寫 |
 | 部位 | 比較 `(lot.id, lot.qty)` 的快照，不同就整表刪除重寫 |
 
 模擬行情狀態另外由主視窗每 10 秒、重設行情後、關閉時寫入。
@@ -151,7 +152,6 @@ class AppSettings:
     auto_center: bool = True
     report_dir: str = ""            # 空字串＝<程式資料夾>/reports
     data_source: str = "simulated"  # simulated / shioaji
-    report_interval: int = 5        # 報表 K 線週期（分鐘）
 ```
 
 新增偏好時只要在這裡加欄位與預設值；舊資料庫讀取時會自動使用預設值。

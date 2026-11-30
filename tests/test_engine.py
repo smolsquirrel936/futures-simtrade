@@ -305,3 +305,15 @@ def test_reset_cancels_orders(engine):
     assert mit.status is OrderStatus.CANCELLED
     assert engine.account.position("TMF") == 0
     assert engine.equity() == 100_000
+    assert engine.orders == {}  # the report starts over
+
+
+def test_reset_clears_todays_pnl(engine):
+    engine.update_quote(make_quote())
+    engine.place_market("TMF", Side.BUY, 1)
+    engine.place_market("TMF", Side.SELL, 1)
+    day = engine.calendar.classify(engine.clock()).trading_day
+    assert engine.account.realized(day) != 0
+    engine.reset(100_000)
+    assert engine.account.realized(day) == 0
+    assert engine.account.fills == [] and engine.account.closed_trades == []

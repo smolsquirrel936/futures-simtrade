@@ -128,10 +128,17 @@ class Account:
         self._record_flow("出金", -amount, now)
 
     def reset(self, balance: int, now: datetime) -> None:
-        """Drop all positions and set a new balance. History (fills, trades, flows) is kept."""
+        """Start over: drop all positions and history (fills, trades, flows), set a new balance.
+
+        Ids keep counting up, so nothing reuses the id of a deleted record.
+        """
         for lots in self.lots.values():
             lots.clear()
-        self._record_flow("重置", balance - self.cash, now)
+        self.fills.clear()
+        self.closed_trades.clear()
+        self.cash_flows.clear()
+        self.cash = 0
+        self._record_flow("重置", balance, now)
 
     # ---- helpers -------------------------------------------------------------
 

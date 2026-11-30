@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QDate, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QKeyEvent
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QCheckBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
     QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -18,7 +18,7 @@ from keyring.errors import KeyringError
 
 from .. import credentials
 from ..core.contracts import DEFAULT_SPECS, ContractSpec
-from ..report.builder import INTERVALS, ReportInput, build_report, write_report
+from ..report.builder import ReportInput, build_report, write_report
 
 if TYPE_CHECKING:
     from ..app import AppContext
@@ -254,14 +254,6 @@ class ReportDialog(QDialog):
         btn_today.clicked.connect(lambda: (self.start.setDate(_qdate(today)), self.end.setDate(_qdate(today))))
         btn_all = QPushButton("全部")
         btn_all.clicked.connect(lambda: (self.start.setDate(_qdate(first)), self.end.setDate(_qdate(today))))
-        self.product = QComboBox()
-        self.product.addItem("全部商品", None)
-        for p, s in ctx.specs.items():
-            self.product.addItem(f"{s.name} ({p})", p)
-        self.interval = QComboBox()
-        for minutes in INTERVALS:
-            self.interval.addItem(f"{minutes} 分鐘", minutes)
-        self.interval.setCurrentIndex(max(0, self.interval.findData(ctx.settings.report_interval)))
         self.folder = QLineEdit(str(ctx.report_dir()))
         browse = QPushButton("瀏覽…")
         browse.clicked.connect(self._browse)
@@ -271,8 +263,6 @@ class ReportDialog(QDialog):
         for w in (self.start, QLabel("～"), self.end, btn_today, btn_all):
             dates.addWidget(w)
         form.addRow("交易日", dates)
-        form.addRow("商品", self.product)
-        form.addRow("K 線週期", self.interval)
         folder = QHBoxLayout()
         folder.addWidget(self.folder, 1)
         folder.addWidget(browse)
@@ -300,19 +290,17 @@ class ReportDialog(QDialog):
             return
         ctx = self.ctx
         acct = ctx.engine.account
-        product, interval = self.product.currentData(), self.interval.currentData()
         ctx.save_bars()  # include the bars still forming
         data = ReportInput(list(ctx.engine.orders.values()), acct.fills, acct.closed_trades,
-                           acct.cash_flows, ctx.specs, ctx.storage.load_bars(start, end, product))
+                           acct.cash_flows, ctx.specs, ctx.storage.load_bars(start, end))
         try:
-            html = build_report(data, start, end, product, ctx.clock(), interval)
+            html = build_report(data, start, end, ctx.clock())
             self.path = write_report(html, self.folder.text(), start, end)
         except OSError as e:
             QMessageBox.critical(self, "無法寫入報表", str(e))
             return
         default_dir = str(ctx.base_dir / "reports")
         ctx.settings.report_dir = "" if self.folder.text() == default_dir else self.folder.text()
-        ctx.settings.report_interval = interval
         ctx.save_settings()
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.path)))
         super().accept()

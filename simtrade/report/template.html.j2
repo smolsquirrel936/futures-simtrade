@@ -7,22 +7,42 @@
 <style>
   :root {
     --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #677086; --line: #e3e6ec;
-    --head: #2f3b52; --profit: #d62828; --loss: #11883a; --accent: #3a5ba0;
+    --head: #2f3b52; --profit: #d62828; --loss: #11883a; --accent: #3a5ba0; --hover: #eef1f7;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #14171d; --panel: #1d2129; --text: #e6e8ee; --muted: #9aa3b5; --line: #2e3440;
-            --head: #262d3a; --profit: #ff5c5c; --loss: #3ecf6e; --accent: #7fa2ff; }
+            --head: #262d3a; --profit: #ff5c5c; --loss: #3ecf6e; --accent: #7fa2ff; --hover: #262c37; }
   }
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 14px/1.55 "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; }
-  main { max-width: 1180px; margin: 0 auto; padding: 28px 16px 60px; }
+  /* content on the left, section navigation as a sticky side panel on the right */
+  .layout { max-width: 1400px; margin: 0 auto; padding: 28px 16px 60px; display: grid;
+            grid-template-columns: minmax(0, 1fr) 176px; column-gap: 20px; }
+  .layout > header { grid-column: 1; grid-row: 1; }
+  main { grid-column: 1; grid-row: 2; min-width: 0; }
   header h1 { margin: 0 0 4px; font-size: 24px; }
   header p { margin: 0; color: var(--muted); }
-  nav { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 8px; font-size: 13px; }
-  nav a { color: var(--accent); text-decoration: none; }
+  aside.toc { grid-column: 2; grid-row: 1 / span 2; align-self: start; position: sticky; top: 18px; }
+  aside.toc nav { display: flex; flex-direction: column; gap: 2px; background: var(--panel);
+                  border: 1px solid var(--line); border-radius: 10px; padding: 10px 8px; font-size: 13px; }
+  aside.toc .toc-title { color: var(--muted); font-size: 12px; padding: 0 10px 6px; }
+  aside.toc a { color: var(--text); text-decoration: none; padding: 5px 10px; border-radius: 6px;
+                border-left: 3px solid transparent; }
+  aside.toc a:hover { background: var(--hover); }
+  aside.toc a.active { color: var(--accent); font-weight: 600; background: var(--hover);
+                       border-left-color: var(--accent); }
+  @media (max-width: 900px) {  /* narrow window: the navigation goes back above the content */
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .layout > header, main, aside.toc { grid-column: 1; grid-row: auto; }
+    aside.toc { position: static; margin-top: 14px; }
+    main { order: 1; }
+    aside.toc nav { flex-direction: row; flex-wrap: wrap; }
+    aside.toc .toc-title { display: none; }
+  }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-            padding: 18px 20px; margin-top: 18px; }
+            padding: 18px 20px; margin-top: 18px; scroll-margin-top: 18px; }
   h2 { font-size: 17px; margin: 0 0 12px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
   .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
@@ -49,6 +69,15 @@
          border: 1px solid var(--line); }
   .note { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
   h3 { font-size: 15px; margin: 18px 0 6px; }
+  .khead { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+           flex-wrap: wrap; margin: 18px 0 6px; }
+  .khead h3 { margin: 0; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 12px; color: var(--muted); background: var(--panel);
+                border: 0; border-left: 1px solid var(--line); padding: 4px 11px; cursor: pointer; }
+  .seg button:first-child { border-left: 0; }
+  .seg button:hover { background: var(--hover); color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; font-weight: 600; }
   .kchart { position: relative; margin-top: 8px; user-select: none; }
   .kchart canvas { display: block; width: 100%; cursor: crosshair; }
   .ktip { position: absolute; display: none; pointer-events: none; z-index: 2; white-space: nowrap;
@@ -58,16 +87,12 @@
 </style>
 </head>
 <body>
-<main>
+<div class="layout">
 <header>
   <h1>交易報表</h1>
-  <p>交易日 {{ start }} ～ {{ end }}　·　{{ product_label }}　·　產生時間 {{ generated.strftime('%Y-%m-%d %H:%M:%S') }}</p>
+  <p>交易日 {{ start }} ～ {{ end }}　·　產生時間 {{ generated.strftime('%Y-%m-%d %H:%M:%S') }}</p>
 </header>
-<nav>
-  <a href="#summary">總覽</a><a href="#curve">累計損益曲線</a><a href="#kline">K 線與買賣點</a><a href="#daily">每日損益</a>
-  <a href="#product">商品別</a><a href="#trades">平倉明細</a><a href="#fills">成交明細</a>
-  <a href="#orders">委託紀錄</a><a href="#flows">資金異動</a>
-</nav>
+<main>
 
 {% set s = summary %}
 <section id="summary">
@@ -96,15 +121,22 @@
 </section>
 
 <section id="kline">
-  <h2>K 線與買賣點 <span class="muted">（{{ interval }} 分 K）</span></h2>
+  <h2>K 線與買賣點</h2>
   {% if klines %}
-  <p class="note">滾輪縮放、拖曳平移、雙擊顯示全部；滑鼠停留顯示明細。▲ 買進、▼ 賣出；實心為新倉，空心為平倉。虛線為交易日／盤別的起點。</p>
+  <p class="note">右上角切換 K 線週期；滾輪縮放、拖曳平移、雙擊顯示全部；滑鼠停留顯示明細。▲ 買進、▼ 賣出；實心為新倉，空心為平倉。虛線為交易日／盤別的起點。</p>
   {% for k in klines %}
-  <h3>{{ k.title }}</h3>
-  {% if not k.has_bars %}<p class="note">此期間沒有記錄到 K 線資料，只顯示買賣點。</p>{% endif %}
-  <div class="kchart"><canvas></canvas><div class="ktip"></div><script type="application/json">{{ k.json|safe }}</script></div>
+  <div class="kblock">
+    <div class="khead">
+      <h3>{{ k.title }}</h3>
+      <div class="seg" role="group" aria-label="K 線週期">
+        {% for iv in intervals %}<button type="button" data-iv="{{ iv }}" aria-pressed="{{ 'true' if iv == default_interval else 'false' }}">{{ iv }} 分</button>{% endfor %}
+      </div>
+    </div>
+    {% if not k.has_bars %}<p class="note">此期間沒有記錄到 K 線資料，只顯示買賣點。</p>{% endif %}
+    <div class="kchart"><canvas></canvas><div class="ktip"></div><script type="application/json">{{ k.json|safe }}</script></div>
+  </div>
   {% endfor %}
-  {% else %}<div class="empty">此期間沒有 K 線資料，也沒有成交。</div>{% endif %}
+  {% else %}<div class="empty">此期間沒有成交。</div>{% endif %}
 </section>
 
 <section id="daily">
@@ -230,7 +262,32 @@
   {% else %}<div class="empty">此期間無資金異動。</div>{% endif %}
 </section>
 </main>
+<aside class="toc">
+  <nav aria-label="報表區塊">
+    <div class="toc-title">目錄</div>
+    <a href="#summary">總覽</a><a href="#curve">累計損益曲線</a><a href="#kline">K 線與買賣點</a>
+    <a href="#daily">每日損益</a><a href="#product">商品別</a><a href="#trades">平倉明細</a>
+    <a href="#fills">成交明細</a><a href="#orders">委託紀錄</a><a href="#flows">資金異動</a>
+  </nav>
+</aside>
+</div>
 <script>
+// Side panel: highlight the section being read.
+(function () {
+  const links = Array.from(document.querySelectorAll("aside.toc a"));
+  const sections = links.map(a => document.querySelector(a.getAttribute("href")));
+  function update() {
+    let current = 0;
+    sections.forEach((s, i) => { if (s && s.getBoundingClientRect().top <= 80) current = i; });
+    // scrolled to the bottom: the last sections may be too short to reach the top
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) current = sections.length - 1;
+    links.forEach((a, i) => a.classList.toggle("active", i === current));
+  }
+  window.addEventListener("scroll", update, {passive: true});
+  window.addEventListener("resize", update);
+  update();
+})();
+
 // Click a column header to sort; numeric cells sort by data-v or their digits.
 document.querySelectorAll("table.sortable").forEach(table => {
   table.querySelectorAll("th").forEach((th, col) => {
@@ -264,14 +321,24 @@ document.querySelectorAll("table.sortable").forEach(table => {
   const O = 3, HI = 4, LO = 5, C = 6, VOL = 7, H = 420, SHOW = 240, MIN_SLOTS = 10;
   const PAD = {l: 6, r: 66, t: 24, b: 26};
 
-  document.querySelectorAll(".kchart").forEach(box => {
-    const data = JSON.parse(box.querySelector("script").textContent);
+  document.querySelectorAll(".kblock").forEach(block => {
+    const box = block.querySelector(".kchart");
+    const all = JSON.parse(box.querySelector("script").textContent);  // {default, charts: {minutes: data}}
     const canvas = box.querySelector("canvas"), tip = box.querySelector(".ktip");
+    const buttons = block.querySelectorAll(".seg button");
     const g = canvas.getContext("2d");
-    const S = data.slots, N = S.length;
-    const byIdx = {};
-    data.marks.forEach(m => (byIdx[m.i] = byIdx[m.i] || []).push(m));
-    let from = Math.max(0, N - SHOW), to = N, hover = -1, drag = null;
+    let S = [], N = 0, byIdx = {}, from = 0, to = 0, hover = -1, drag = null;
+
+    // Show one K-bar interval: its slots and marks, latest SHOW slots in view.
+    function load(minutes) {
+      const data = all.charts[minutes];
+      S = data.slots; N = S.length; byIdx = {};
+      data.marks.forEach(m => (byIdx[m.i] = byIdx[m.i] || []).push(m));
+      from = Math.max(0, N - SHOW); to = N; hover = -1; tip.style.display = "none";
+      buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.iv === String(minutes))));
+    }
+    buttons.forEach(b => b.addEventListener("click", () => { load(b.dataset.iv); draw(); }));
+    load(all.default);
 
     const width = () => box.clientWidth;
     const step = () => (width() - PAD.l - PAD.r) / (to - from);

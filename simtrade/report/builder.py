@@ -16,7 +16,8 @@ TEMPLATE_DIR = Path(__file__).parent
 SESSIONS = (Session.NIGHT, Session.DAY)  # a trading day starts with its night session
 
 
-INTERVALS = (1, 5, 15, 60)  # K-bar minutes offered in the report dialog
+INTERVALS = (1, 5, 15, 60)  # K-bar minutes the report chart can switch between
+DEFAULT_INTERVAL = 5
 
 
 @dataclass
@@ -169,25 +170,25 @@ def equity_svg(trades: list[ClosedTrade], width: int = 960, height: int = 260) -
         f'{last:%Y-%m-%d}　共 {len(trades)} 筆</text></svg>')
 
 
-def build_report(data: ReportInput, start: date, end: date, product: str | None,
-                 generated: datetime, interval: int = 5) -> str:
+def build_report(data: ReportInput, start: date, end: date, generated: datetime) -> str:
+    """Report on every product for the trading days [start, end]."""
     in_range = lambda d: start <= d <= end                        # noqa: E731
-    want = lambda p: product is None or p == product             # noqa: E731
-    trades = sorted((t for t in data.closed_trades if in_range(t.trading_day) and want(t.product)),
+    trades = sorted((t for t in data.closed_trades if in_range(t.trading_day)),
                     key=lambda t: (t.close_time, t.id))
-    fills = sorted((f for f in data.fills if in_range(f.trading_day) and want(f.product)),
-                   key=lambda f: (f.time, f.id))
-    orders = sorted((o for o in data.orders if in_range(o.trading_day) and want(o.product)),
-                    key=lambda o: (o.time, o.id))
+    fills = sorted((f for f in data.fills if in_range(f.trading_day)), key=lambda f: (f.time, f.id))
+    orders = sorted((o for o in data.orders if in_range(o.trading_day)), key=lambda o: (o.time, o.id))
     flows = [c for c in data.cash_flows if in_range(c.time.date())]
-    products = [p for p in data.specs if want(p)]
-    bars = [b for b in data.bars if in_range(b.trading_day) and want(b.product)]
+    products = list(data.specs)
+    bars = [b for b in data.bars if in_range(b.trading_day)]
     klines = []
+    traded = {f.product for f in fills}
     for p in products:
-        chart = kline_data(p, bars, fills, trades, interval)
-        if chart is not None:
-            klines.append({"title": f"{data.specs[p].name} ({p})", "has_bars": chart["has_bars"],
-                           "json": _json_for_script(chart)})
+        if p not in traded:  # only the products actually traded in the period get a chart
+            continue
+        # every interval is embedded, so the page can switch between them without the app
+        charts = {iv: kline_data(p, bars, fills, trades, iv) for iv in INTERVALS}
+        klines.append({"title": f"{data.specs[p].name} ({p})", "has_bars": charts[DEFAULT_INTERVAL]["has_bars"],
+                       "json": _json_for_script({"default": DEFAULT_INTERVAL, "charts": charts})})
     by_product = [
         {"product": p, "name": data.specs[p].name,
          **summarize([t for t in trades if t.product == p], [f for f in fills if f.product == p])}
@@ -201,10 +202,9 @@ def build_report(data: ReportInput, start: date, end: date, product: str | None,
     env.filters["direction"] = lambda s: "多單" if s is Side.BUY else "空單"
     return env.get_template("template.html.j2").render(
         start=start, end=end, generated=generated,
-        product_label="全部商品" if product is None else f"{data.specs[product].name} ({product})",
         summary=summarize(trades, fills), chart=equity_svg(trades), daily=daily_rows(trades, fills),
         by_product=by_product, trades=trades, fills=fills, orders=orders, flows=flows,
-        klines=klines, interval=interval,
+        klines=klines, intervals=INTERVALS, default_interval=DEFAULT_INTERVAL,
         order_price=_order_price_text, OrderType=OrderType,
     )
 

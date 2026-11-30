@@ -7,13 +7,13 @@
 | 名稱 | 說明 |
 |---|---|
 | `ReportInput` | 報表的輸入：`orders`、`fills`、`closed_trades`、`cash_flows`、`specs`、`bars`（1 分 K，可省略） |
-| `INTERVALS` | 報表可選的 K 線週期 `(1, 5, 15, 60)` |
+| `INTERVALS` / `DEFAULT_INTERVAL` | 報表 K 線圖可切換的週期 `(1, 5, 15, 60)` / 預設 5 分 |
 | `bucket(t, interval)` | `t` 所屬的 N 分鐘區間起點（N 須整除 60） |
-| `kline_data(product, bars, fills, trades, interval)` | 單一商品的 K 線圖資料；沒有 K 線也沒有成交時回傳 `None` |
+| `kline_data(product, bars, fills, trades, interval)` | 單一商品的 K 線圖資料；沒有 K 線也沒有成交時回傳 `None`。`build_report()` 只為期間內有成交的商品呼叫 |
 | `summarize(trades, fills)` | 一組平倉與成交的指標，回傳 dict |
 | `daily_rows(trades, fills)` | 每個交易日的夜盤 / 日盤 / 合計 |
 | `equity_svg(trades)` | 累計損益曲線的 SVG 字串；沒有平倉時為空字串 |
-| `build_report(data, start, end, product, generated, interval=5)` | 篩選、計算、套用樣板，回傳 HTML 字串 |
+| `build_report(data, start, end, generated)` | 篩選期間、計算、套用樣板，回傳 HTML 字串；一律包含所有商品 |
 | `write_report(html, folder, start, end)` | 寫成 `報表_起始_結束.html`，回傳路徑 |
 
 委託、成交、平倉、資金異動直接使用記憶體中的引擎與帳戶資料。
@@ -26,7 +26,7 @@ K 線則由 `ReportDialog` 先 `ctx.save_bars()`（包含形成中的 K 棒）�
 | 平倉、成交、委託 | `trading_day` 在 `[start, end]` 內 |
 | 資金異動 | `time.date()` 在 `[start, end]` 內（資金異動沒有交易日） |
 
-`product` 為 `None` 時包含全部商品，否則只包含該商品。平倉依 `(close_time, id)` 排序，成交與委託依 `(time, id)` 排序。
+報表一律包含所有商品（產生報表對話框沒有商品與 K 線週期選項）。平倉依 `(close_time, id)` 排序，成交與委託依 `(time, id)` 排序。
 
 ## 指標（`summarize`）
 
@@ -80,11 +80,13 @@ K 線則由 `ReportDialog` 先 `ctx.save_bars()`（包含形成中的 K 棒）�
 | `tag` | 「結算」「強平」或空字串 |
 
 資料以 `_json_for_script()` 序列化（把 `<` 轉成 `\u003c`，避免資料中的 `</script>` 提前結束區塊），放在 `<script type="application/json">` 中。
+每個商品嵌入 `{"default": 5, "charts": {週期: kline_data(...)}}`，`INTERVALS` 的每個週期各一份，因此報表不需要程式就能切換週期（檔案較大，主要是 1 分 K 那份）。
 
 ### 繪圖（樣板內的 JavaScript）
 
 不使用外部函式庫，直接畫在 `<canvas>`：
 
+- 圖表標題右側的按鈕（`.seg button[data-iv]`）切換週期：換成該週期的資料，顯示範圍回到最後 240 個時段。
 - 顯示範圍為 `[from, to)` 個時段；初始為最後 240 個。
 - 滾輪：以滑鼠所在時段為錨點縮放（×1.25 / ×0.8），最少 10 個時段。拖曳：平移。雙擊：全部。
 - 價格軸依可見範圍內的 K 棒高低與成交價自動調整，上下留 15%；格線間距取 1 / 2 / 5 × 10ⁿ。
@@ -108,5 +110,5 @@ K 線則由 `ReportDialog` 先 `ctx.save_bars()`（包含形成中的 K 棒）�
 ## 修改報表
 
 - **新增指標**：在 `summarize()` 加鍵，在樣板的「總覽」與「商品別」加欄位，並在 `tests/test_report.py` 加測試。
-- **新增區塊**：在 `build_report()` 準備資料、傳入樣板，並在樣板上方的導覽列加連結。
+- **新增區塊**：在 `build_report()` 準備資料、傳入樣板，並在樣板右側目錄（`aside.toc`）加連結；目錄依各區塊的 `id` 標示目前閱讀的區塊。
 - 樣板的變數都由 `build_report()` 的 `render(...)` 傳入，查看那裡即可知道可用的資料。

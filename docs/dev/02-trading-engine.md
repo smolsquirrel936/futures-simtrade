@@ -116,7 +116,8 @@
 cash = Σ cash_flows.amount + Σ closed_trades.gross − Σ fills.(commission + tax)
 ```
 
-「重置」資金異動的金額記為 `新餘額 − 舊餘額`，所以上式永遠成立，帳戶餘額不可能和紀錄不一致。
+帳戶重置會清空成交、平倉、資金異動紀錄，再記一筆金額為新餘額的「重置」資金異動，所以上式永遠成立，帳戶餘額不可能和紀錄不一致。
+編號（成交、部位、平倉、資金異動、委託）在重置後繼續遞增，不會重複使用已刪除紀錄的編號。
 
 ## 引擎（`trading/engine.py`）
 
@@ -138,7 +139,7 @@ TradingEngine(specs, calendar, account, clock=datetime.now, ignore_session_hours
 | `cancel(p, side, type, price=None, reason="")` | 刪除筆數 | 指定價格時只刪該價位 |
 | `cancel_all(reason)` | 刪除筆數 | 所有商品的所有委託與觸價單 |
 | `deposit(amount)` / `withdraw(amount)` | `bool` | 出金上限為可用保證金 |
-| `reset(balance)` | — | 刪除所有委託並重置帳戶 |
+| `reset(balance)` | — | 刪除所有委託並重置帳戶：清空委託、成交、平倉、資金異動紀錄 |
 | `restore(orders)` | — | 載入委託；過期的會在下次 `sync()` 失效 |
 
 被拒絕的委託也會回傳 `Order`（狀態 `REJECTED`、`reason` 為原因），並記錄在 `orders` 中。

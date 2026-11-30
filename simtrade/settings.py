@@ -15,7 +15,6 @@ class AppSettings:
     auto_center: bool = True
     report_dir: str = ""              # empty = <app>/reports
     data_source: str = "simulated"    # simulated / shioaji
-    report_interval: int = 5          # K-bar minutes in the report chart: 1 / 5 / 15 / 60
     mit_send: str = "market"          # 觸價下單: market (以市價送出) / limit (以指定價格送出)
     mit_ticks: int = 0                # 指定價格下單檔次間距: buy +N ticks, sell -N ticks from the last price
 

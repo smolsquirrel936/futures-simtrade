@@ -226,6 +226,7 @@ class TradingEngine:
 
     def reset(self, balance: int) -> None:
         self.cancel_all("帳戶重置")
+        self.orders.clear()  # start over: the old orders go with the rest of the history
         self.account.reset(balance, self.clock())
         self.margin_call = False
         self._emit(EventKind.ACCOUNT, f"帳戶重置，餘額 {balance:,}")

@@ -46,11 +46,16 @@ def test_short_pnl_and_equity():
     assert acct.position_margin(maintenance=True) == 2 * 26_900
 
 
-def test_reset_clears_positions_keeps_history():
+def test_reset_clears_positions_and_history():
     acct = Account(dict(DEFAULT_SPECS), 100_000, NOW)
+    fill(acct, Side.BUY, 38_000, 1)
+    fill(acct, Side.SELL, 38_100, 1)
     fill(acct, Side.BUY, 38_000, 1)
     acct.reset(200_000, NOW)
     assert acct.position("TMF") == 0
     assert acct.cash == 200_000
-    assert len(acct.fills) == 1
-    assert [f.kind for f in acct.cash_flows] == ["初始", "重置"]
+    assert acct.fills == [] and acct.closed_trades == []
+    assert acct.realized(date(2026, 11, 26)) == 0
+    assert [(f.kind, f.amount, f.balance_after) for f in acct.cash_flows] == [("重置", 200_000, 200_000)]
+    f, _ = fill(acct, Side.BUY, 38_000, 1)
+    assert f.id == 4  # ids keep counting: no clash with the deleted records

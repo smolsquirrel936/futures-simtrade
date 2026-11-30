@@ -561,8 +561,9 @@ class MainWindow(QMainWindow):
             return
         if QMessageBox.question(
                 self, "帳戶重置",
-                f"將刪除所有委託、移除所有部位（不計損益），帳戶餘額設為 {amount:,}。\n"
-                "過去的交易紀錄會保留在報表中。確定？") == QMessageBox.StandardButton.Yes:
+                f"將移除所有部位（不計損益），帳戶餘額設為 {amount:,}。\n"
+                "所有委託、成交、平倉與資金異動紀錄都會刪除，今日損益與報表從零開始"
+                "（K 線資料保留）。\n此動作無法復原。確定？") == QMessageBox.StandardButton.Yes:
             self.engine.reset(amount)
 
     # ==== dialogs / lifecycle ===========================================================

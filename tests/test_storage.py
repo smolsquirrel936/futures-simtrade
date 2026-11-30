@@ -93,6 +93,27 @@ def test_reset_persists_lot_removal(tmp_path):
     assert e2.account.cash == 50_000
 
 
+def test_reset_deletes_saved_history(tmp_path):
+    db = tmp_path / "t.db"
+    clock = FakeClock(OPEN_TIME)
+    s1 = Storage(db)
+    e1 = new_engine(s1, clock)
+    e1.update_quote(make_quote())
+    e1.place_market("TMF", Side.BUY, 1)
+    e1.place_market("TMF", Side.SELL, 1)
+    e1.place_limit("TMF", Side.BUY, 37_900, 1)
+    e1.reset(50_000)
+    e1.place_market("TMF", Side.BUY, 1)  # trading after the reset is saved as usual
+    s1.close()
+    s2 = Storage(db)
+    e2 = new_engine(s2, clock)
+    assert [o.id for o in e2.orders.values()] == [4]
+    assert len(e2.account.fills) == 1 and e2.account.closed_trades == []
+    assert [f.kind for f in e2.account.cash_flows] == ["重置"]
+    assert e2.account.position("TMF") == 1
+    s2.close()
+
+
 def test_settings_specs_and_market_state(tmp_path):
     s = Storage(tmp_path / "t.db")
     assert s.load_app_settings() == AppSettings()

@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
-from simtrade.core.models import ClosedTrade, FillTag, Session, Side
+from simtrade.core.models import Bar, ClosedTrade, FillTag, Session, Side
 from simtrade.report.builder import (
     ReportInput, build_report, daily_rows, equity_svg, summarize, write_report,
 )
@@ -59,7 +59,7 @@ def test_full_report_from_engine(tmp_path):
     eng.place_limit("TMF", Side.BUY, 34_000, 1)  # rejected: outside limits
     acct = eng.account
     data = ReportInput(list(eng.orders.values()), acct.fills, acct.closed_trades, acct.cash_flows, eng.specs)
-    html = build_report(data, date(2026, 11, 26), date(2026, 11, 26), None, datetime(2026, 11, 26, 12, 0))
+    html = build_report(data, date(2026, 11, 26), date(2026, 11, 26), datetime(2026, 11, 26, 12, 0))
 
     net = acct.closed_trades[0].net
     assert net == (38_100 - 38_001) * 10 - 2 * 52 - 8 - 8
@@ -72,7 +72,7 @@ def test_full_report_from_engine(tmp_path):
     assert path.name == "報表_2026-11-26_2026-11-26.html" and path.read_text(encoding="utf-8") == html
 
 
-def test_report_filters_product_and_range():
+def test_report_covers_all_products_and_filters_range():
     eng = make_engine(balance=1_000_000)
     for p in ("TMF", "MTX"):
         eng.update_quote(make_quote(product=p))
@@ -80,7 +80,26 @@ def test_report_filters_product_and_range():
         eng.place_market(p, Side.SELL, 1)
     acct = eng.account
     data = ReportInput(list(eng.orders.values()), acct.fills, acct.closed_trades, acct.cash_flows, eng.specs)
-    html = build_report(data, date(2026, 11, 26), date(2026, 11, 26), "MTX", datetime(2026, 11, 26))
-    assert "MXFL6" in html and "TMFL6" not in html
-    empty = build_report(data, date(2026, 11, 27), date(2026, 11, 27), None, datetime(2026, 11, 27))
+    html = build_report(data, date(2026, 11, 26), date(2026, 11, 26), datetime(2026, 11, 26))
+    assert "MXFL6" in html and "TMFL6" in html
+    empty = build_report(data, date(2026, 11, 27), date(2026, 11, 27), datetime(2026, 11, 27))
     assert "此期間無平倉紀錄" in empty
+
+
+def test_kline_only_for_traded_products():
+    eng = make_engine()
+    eng.update_quote(make_quote(last=38_000))
+    eng.place_market("TMF", Side.BUY, 1)
+    eng.place_market("TMF", Side.SELL, 1)
+    acct = eng.account
+    t, day = datetime(2026, 11, 26, 9, 0), date(2026, 11, 26)
+    bars = [Bar(p, t, day, Session.DAY, 38_000, 38_010, 37_990, 38_005, 10) for p in ("TMF", "MTX", "TX")]
+    data = ReportInput(list(eng.orders.values()), acct.fills, acct.closed_trades, acct.cash_flows,
+                       eng.specs, bars)
+    html = build_report(data, day, day, datetime(2026, 11, 26, 12, 0))
+    kline = html[html.index('<section id="kline">'):html.index('<section id="daily">')]
+    assert kline.count('<div class="kchart">') == 1 and "(TMF)" in kline
+    assert "(MTX)" not in kline and "(TX)" not in kline  # recorded bars, but not traded
+    quiet = build_report(data, date(2026, 11, 27), date(2026, 11, 27), datetime(2026, 11, 27))
+    assert "此期間沒有成交" in quiet
+    assert '<aside class="toc">' in html
