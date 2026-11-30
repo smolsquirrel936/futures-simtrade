@@ -203,8 +203,8 @@ def test_manual_feed_triggers_mit(window):
 
 
 def test_rejection_shows_message(window):
-    window._on_cell(last(window) + 1, COL_BUY_MIT, LEFT)
-    assert "買進觸價須低於成交價" in window.msg.text()
+    window._on_cell(last(window), COL_BUY_MIT, LEFT)
+    assert "觸價不可等於成交價" in window.msg.text()
 
 
 def test_closed_market_blocks_price_moves(window):
@@ -295,3 +295,15 @@ def test_product_switch(window):
     window._refresh()
     assert window.lbl_name.text() == "小台指12"
     assert window.ctx.settings.product == "MTX"
+
+
+def test_settings_dialog_mit_send_mode(window):
+    from simtrade.ui.dialogs import SettingsDialog
+    dlg = SettingsDialog(window.ctx, window)
+    assert dlg.mit_market.isChecked() and not dlg.mit_ticks.isEnabled()
+    dlg.mit_limit.setChecked(True)
+    dlg.mit_ticks.setValue(2)
+    dlg.accept()
+    assert window.engine.mit_limit_ticks == 2
+    saved = window.ctx.storage.load_app_settings()
+    assert (saved.mit_send, saved.mit_ticks, saved.mit_limit_ticks) == ("limit", 2, 2)

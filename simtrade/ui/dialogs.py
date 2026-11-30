@@ -68,6 +68,7 @@ class SettingsDialog(QDialog):
         form.addRow("", QLabel("首次啟動及「帳戶重置」的預設金額。"))
         form.addRow(self.ignore)
         tabs.addTab(general, "一般")
+        tabs.addTab(self._build_mit_tab(), "觸價設定")
         tabs.addTab(self._build_source_tab(), "行情來源")
         self.source_changed = False
 
@@ -79,6 +80,35 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
         layout.addWidget(buttons)
+
+    def _build_mit_tab(self) -> QWidget:
+        tab = QWidget()
+        v = QVBoxLayout(tab)
+        s = self.ctx.settings
+        v.addWidget(QLabel("觸價下單設定：價格碰到觸價時"))
+        self.mit_market = QRadioButton("以市價送出委託")
+        self.mit_limit = QRadioButton("以指定價格送出委託")
+        (self.mit_limit if s.mit_send == "limit" else self.mit_market).setChecked(True)
+        v.addWidget(self.mit_market)
+        v.addWidget(self.mit_limit)
+        self.mit_ticks = QSpinBox(minimum=0, maximum=50, value=s.mit_ticks)
+        self.mit_ticks.setEnabled(self.mit_limit.isChecked())
+        self.mit_limit.toggled.connect(self.mit_ticks.setEnabled)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("指定價格下單檔次間距"))
+        row.addWidget(self.mit_ticks)
+        row.addWidget(QLabel("個 Ticks"))
+        row.addStretch(1)
+        v.addLayout(row)
+        for text in ("買進：價位遞增，賣出：價位遞減。",
+                     "0：以觸發當下的成交價下限價單；1：向上（買）或向下（賣）一個價位，依此類推。",
+                     "限價單未成交時會留在委託欄，直到成交、刪單或收盤。超出漲跌停時以漲跌停價下單。",
+                     "觸價單可設在成交價之上或之下：之上等價格漲到觸價、之下等價格跌到觸價時觸發。"):
+            label = QLabel("・" + text)
+            label.setWordWrap(True)
+            v.addWidget(label)
+        v.addStretch(1)
+        return tab
 
     def _build_source_tab(self) -> QWidget:
         tab = QWidget()
@@ -200,6 +230,9 @@ class SettingsDialog(QDialog):
         s.seed_price, s.starting_balance = self.seed.value(), self.balance.value()
         s.ignore_session_hours = self.ignore.isChecked()
         ctx.engine.ignore_session_hours = s.ignore_session_hours
+        s.mit_send = "limit" if self.mit_limit.isChecked() else "market"
+        s.mit_ticks = self.mit_ticks.value()
+        ctx.engine.mit_limit_ticks = s.mit_limit_ticks
         ctx.save_settings()
         super().accept()
 

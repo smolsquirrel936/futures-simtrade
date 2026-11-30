@@ -21,7 +21,7 @@
 
 | 類別 | 重點欄位 |
 |---|---|
-| `Order` | `id`、`product`、`contract_code`、`side`、`type`、`qty`、`time`、`trading_day`、`session`、`price`（限價）、`trigger_price`（觸價）、`status`、`filled_qty`、`parent_id`（觸價單觸發出的市價單指回觸價單）、`reason`、`end_time`（成交、刪單、失效、拒絕、觸發的時間；回放檢討用） |
+| `Order` | `id`、`product`、`contract_code`、`side`、`type`、`qty`、`time`、`trading_day`、`session`、`price`（限價）、`trigger_price`（觸價）、`trigger_rising`（觸價方向：`True` 等上漲、`False` 等下跌；舊資料為 `None`，視為買進等下跌、賣出等上漲）、`status`、`filled_qty`、`parent_id`（觸價單觸發出的市價或限價單指回觸價單）、`reason`、`end_time`（成交、刪單、失效、拒絕、觸發的時間；回放檢討用） |
 | `Fill` | `order_id`、`price`、`qty`、`open_qty`、`close_qty`、`commission`、`tax`、`tag`、交易日與盤別 |
 | `Lot` | 一筆未平倉部位：`side`、`qty`、`price`、`open_fill_id`、`open_commission`、`open_tax`（每口） |
 | `ClosedTrade` | 一筆平倉：開平倉時間與價格、`points`、`gross`、`commission`、`tax`、`net`、平倉的交易日 / 盤別 / `tag` |
@@ -163,7 +163,7 @@ TradingEngine(specs, calendar, account, clock=datetime.now, ignore_session_hours
 |---|---|
 | 市價 | 有對手價 → 保證金 |
 | 限價 | 保證金（以掛單試算） |
-| 觸價 | 觸價在成交價的正確一側；**不檢查保證金** |
+| 觸價 | 觸價 ≠ 成交價，並記下方向 `trigger_rising = trigger > last`；**不檢查保證金** |
 
 ### 委託登記時機
 
@@ -195,13 +195,19 @@ def _margin_ok(p, side, qty):
 
 | 類型 | 條件（`side.sign` 統一買賣兩邊） | 動作 |
 |---|---|---|
-| 觸價 | `(last − trigger) × sign ≤ 0` | `_trigger()` |
+| 觸價 | `trigger_rising` 時 `last ≥ trigger`，否則 `last ≤ trigger` | `_trigger(o, last)` |
 | 限價 | `(對手最佳價 − price) × sign ≤ 0` | 以 `price` 成交 |
 
-`_trigger()`：觸價單改為 `TRIGGERED`，建立 `parent_id` 指向它的市價單；
-有對手價且保證金足夠時以對手最佳價成交，否則觸價單改為 `TRIGGER_FAILED`、市價單 `REJECTED`。
+`_trigger(mit, now_price)`：觸價單改為 `TRIGGERED`，依 `mit_limit_ticks`（來自 設定 → 觸價設定）建立 `parent_id` 指向它的委託：
 
-`place_limit` 在掛單成功後，若對手最佳價已經到達委託價，立即以**對手最佳價**成交（不是委託價）。
+| `mit_limit_ticks` | 送出 | 失敗條件 |
+|---|---|---|
+| `None` | 市價單，以對手最佳價成交 | 無對手價、保證金不足 |
+| `N` | 限價單，價格 `now_price + N × tick × sign`（夾在漲跌停內），交給 `_work_limit()` | 保證金不足 |
+
+失敗時觸價單改為 `TRIGGER_FAILED`、送出的委託 `REJECTED`。
+
+`_work_limit(order)`：剛接受的限價單（`place_limit` 或觸價送出）若對手最佳價已經到達委託價，立即以**對手最佳價**成交（不是委託價），否則留著等 `_match`。
 
 ### 時間規則（`sync`）
 
@@ -254,9 +260,10 @@ def _margin_ok(p, side, qty):
 |---|---|
 | `advance(bar, reference, volume)` | 回放每揭露一根 1 分 K 呼叫一次：時鐘移到 `bar.start` → `sync()`（失效、換月結算）→ 三個商品都設成同一個報價 → 以這根 K 棒撮合等待中的委託 |
 | `place_limit` | 這根 K 棒的高低區間內以委託價成交；超出整根 K 棒（買高於最高、賣低於最低）以收盤價成交；另一側則等待 |
-| `place_mit` | 先照一般規則檢查（買進觸價須低於收盤價）；觸價在區間內立即觸發 |
+| `place_mit` | 先照一般規則檢查（方向以收盤價決定）；觸價在區間內立即觸發，`now_price` = 觸價 |
+| `_work_limit` | 以目前這根 K 棒決定：區間內以委託價成交、超出整根以收盤價成交、另一側等待（`place_limit` 與觸價送出的限價單共用） |
 | `_opposite_best` | 收盤價：市價單、觸價觸發、強制平倉都以收盤價成交 |
-| `_match_bar` | 等待中的限價單：K 棒碰到委託價即以委託價成交，開盤價已越過時以開盤價成交；觸價單：碰到即觸發 |
+| `_match_bar` | 等待中的限價單：K 棒碰到委託價即以委託價成交，開盤價已越過時以開盤價成交；觸價單：依 `trigger_rising` 看最高或最低價，碰到即觸發，`now_price` 為觸價（開盤就越過時為開盤價） |
 | `contract_code` | 來自資料的 `contract`（`YYYYMM`）；即時記錄的 K 棒沒有月份時沿用上一個已知月份，都沒有才用日曆 |
 | `_settle_expired_contracts` | 換月時以**舊月份最後一根的收盤價**結算（資料比日曆早一天換月，用新月份價格結算會產生假的價差損益） |
 

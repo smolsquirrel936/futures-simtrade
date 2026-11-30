@@ -72,12 +72,72 @@ def test_cancel_at_price_and_all():
 
 # ---- MIT -------------------------------------------------------------------------------
 
-def test_mit_must_be_on_correct_side_of_last(engine):
+def test_mit_may_be_on_either_side_of_last_but_not_at_it(engine):
     engine.update_quote(make_quote(last=38_000))
-    assert engine.place_mit("TMF", Side.BUY, 38_000, 1).reason == "買進觸價須低於成交價"
-    assert engine.place_mit("TMF", Side.SELL, 38_000, 1).reason == "賣出觸價須高於成交價"
-    assert engine.place_mit("TMF", Side.BUY, 37_995, 1).status is OrderStatus.PENDING
-    assert engine.place_mit("TMF", Side.SELL, 38_005, 1).status is OrderStatus.PENDING
+    assert engine.place_mit("TMF", Side.BUY, 38_000, 1).reason == "觸價不可等於成交價"
+    assert engine.place_mit("TMF", Side.SELL, 38_000, 1).reason == "觸價不可等於成交價"
+    for side in Side:
+        for trigger in (37_995, 38_005):
+            assert engine.place_mit("TMF", side, trigger, 1).status is OrderStatus.PENDING
+
+
+def test_buy_mit_above_last_waits_for_a_rise(engine):
+    engine.update_quote(make_quote(last=38_000))
+    mit = engine.place_mit("TMF", Side.BUY, 38_005, 1)
+    engine.update_quote(make_quote(last=37_990))   # falling away: no trigger
+    assert mit.status is OrderStatus.PENDING
+    engine.update_quote(make_quote(last=38_006, bid=38_006, ask=38_007))
+    assert mit.status is OrderStatus.TRIGGERED
+    assert engine.account.fills[-1].price == 38_007 and engine.account.position("TMF") == 1
+
+
+def test_sell_mit_below_last_waits_for_a_fall(engine):
+    engine.update_quote(make_quote(last=38_000))
+    mit = engine.place_mit("TMF", Side.SELL, 37_995, 1)
+    engine.update_quote(make_quote(last=38_010))
+    assert mit.status is OrderStatus.PENDING
+    engine.update_quote(make_quote(last=37_995, bid=37_994, ask=37_995))
+    assert mit.status is OrderStatus.TRIGGERED
+    assert engine.account.fills[-1].price == 37_994 and engine.account.position("TMF") == -1
+
+
+def test_mit_saved_before_both_directions_keeps_the_old_direction(engine):
+    engine.update_quote(make_quote(last=38_000))
+    mit = engine.place_mit("TMF", Side.SELL, 38_005, 1)
+    mit.trigger_rising = None  # as loaded from an older database
+    engine.update_quote(make_quote(last=38_005))
+    assert mit.status is OrderStatus.TRIGGERED
+
+
+def test_mit_sends_limit_at_last_plus_ticks(engine):
+    engine.mit_limit_ticks = 2
+    engine.update_quote(make_quote(last=38_000))
+    mit = engine.place_mit("TMF", Side.BUY, 38_005, 1)
+    engine.update_quote(make_quote(last=38_006, bid=38_006, ask=38_007))
+    child = next(o for o in engine.orders.values() if o.parent_id == mit.id)
+    assert (child.type, child.price) == (OrderType.LIMIT, 38_008)  # 38,006 + 2 ticks
+    assert child.status is OrderStatus.FILLED and engine.account.fills[-1].price == 38_007
+
+
+def test_mit_limit_with_zero_ticks_rests_when_not_marketable(engine):
+    engine.mit_limit_ticks = 0
+    engine.update_quote(make_quote(last=38_000))
+    mit = engine.place_mit("TMF", Side.SELL, 37_995, 1)
+    engine.update_quote(make_quote(last=37_995, bid=37_994, ask=37_995))  # sell limit 37,995 > bid
+    child = next(o for o in engine.orders.values() if o.parent_id == mit.id)
+    assert child.status is OrderStatus.WORKING
+    assert engine.qty_by_price("TMF", Side.SELL, OrderType.LIMIT) == {37_995: 1}
+    engine.update_quote(make_quote(last=37_995, bid=37_995, ask=37_996))
+    assert child.status is OrderStatus.FILLED and engine.account.fills[-1].price == 37_995
+
+
+def test_mit_limit_price_is_clamped_to_price_limits(engine):
+    engine.mit_limit_ticks = 50
+    engine.update_quote(make_quote(last=41_790))  # limit up 41,800
+    mit = engine.place_mit("TMF", Side.BUY, 41_795, 1)
+    engine.update_quote(make_quote(last=41_795))
+    child = next(o for o in engine.orders.values() if o.parent_id == mit.id)
+    assert child.price == 41_800
 
 
 def test_buy_mit_triggers_on_touch_and_fills_at_best_ask(engine):

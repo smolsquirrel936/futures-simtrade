@@ -219,12 +219,14 @@ class ReplayWindow(QMainWindow):
                  parent: QWidget | None = None, *, specs: Mapping[str, ContractSpec] | None = None,
                  starting_balance: int | Callable[[], int] = 100_000, runs_dir: Path | None = None,
                  main_account: MainAccount | None = None,
+                 mit_limit_ticks: Callable[[], int | None] = lambda: None,
                  now: Callable[[], datetime] = datetime.now):
         super().__init__(parent)
         self.store = store
         self.rng = rng or random.Random()
         self.specs = specs if specs is not None else DEFAULT_SPECS
         self._starting_balance = starting_balance  # a callable reads the current setting
+        self._mit_limit_ticks = mit_limit_ticks    # 設定 → 觸價設定 of the main window
         self.runs_dir = runs_dir or store.path.parent / "replay_runs"
         self.main_account = main_account
         self.now = now
@@ -425,6 +427,11 @@ class ReplayWindow(QMainWindow):
         if dlg.exec():
             self.set_practice_balance(dlg.balance.value())
 
+    def apply_mit_setting(self) -> None:
+        """Use the main window's 觸價設定 in the running practice (called again when it changes)."""
+        if self.run is not None:
+            self.run.engine.mit_limit_ticks = self._mit_limit_ticks()
+
     def set_practice_balance(self, value: int) -> None:
         self.store.set_meta(PRACTICE_BALANCE_KEY, str(value))
         when = "下一次練習開始生效" if self.practice else "開始練習時使用"
@@ -590,6 +597,7 @@ class ReplayWindow(QMainWindow):
             created = self.now()
             self.run = PracticeRun(self._run_path(created), self.specs, self.starting_balance,
                                    feed.product, self.run_session, created)
+            self.apply_mit_setting()
             self.trade_panel.hide_codes = hide
             self.trade_panel.set_engine(self.run.engine)
             self.trade_panel.show_message(f"起始資金 {self.starting_balance:,}；按「+1分」或「播放」開始")

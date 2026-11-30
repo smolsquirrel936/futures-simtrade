@@ -82,6 +82,7 @@ def build_context(base_dir: Path, clock: Callable[[], datetime] = datetime.now,
     has_history = storage.has_history()
     account = Account(specs) if has_history else Account(specs, settings.starting_balance, now)
     engine = TradingEngine(specs, calendar, account, clock, settings.ignore_session_hours)
+    engine.mit_limit_ticks = settings.mit_limit_ticks
     if has_history:
         storage.restore(engine)
     storage.attach(engine)

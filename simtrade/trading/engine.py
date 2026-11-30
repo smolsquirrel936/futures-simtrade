@@ -52,6 +52,9 @@ class TradingEngine:
         self.events: list[Event] = []
         self.listeners: list[Callable[[Event], None]] = []
         self.margin_call = False
+        # 觸價下單設定: None sends a market order on trigger; N sends a limit order at the
+        # price then ± N ticks (buy higher, sell lower). Set from AppSettings.mit_limit_ticks.
+        self.mit_limit_ticks: int | None = None
         self._order_ids = count(1)
 
     def restore(self, orders: list[Order]) -> None:
@@ -148,23 +151,25 @@ class TradingEngine:
         if reason:
             return self._reject(order, reason)
         self._accept(order, f"委託 {self._describe(order)} 限價 {price:,} {qty}口")
-        best = self._opposite_best(product, side)
-        if best is not None and (best - price) * side.sign <= 0:  # marketable
-            self._fill(order, best)
-            self._check_risk()
+        self._work_limit(order)
         return order
 
     def place_mit(self, product: str, side: Side, trigger: int, qty: int) -> Order:
+        """A touch order: waits until the price reaches `trigger`, from either side.
+
+        Above the last price it fires when the price rises to it, below when it falls to it,
+        for buys and sells alike (like the broker's 觸價單). On trigger it sends a market
+        order, or a limit order when `mit_limit_ticks` is set.
+        """
         self.sync()
         order = self._new_order(product, side, OrderType.MIT, qty, trigger=trigger)
         order.status = OrderStatus.PENDING
         reason = self._validate(order, trigger)
         if not reason:
             last = self.quotes[product].last
-            if side is Side.BUY and trigger >= last:
-                reason = "買進觸價須低於成交價"
-            elif side is Side.SELL and trigger <= last:
-                reason = "賣出觸價須高於成交價"
+            if trigger == last:
+                reason = "觸價不可等於成交價"
+            order.trigger_rising = trigger > last
         # No margin check here: a waiting MIT uses no margin. It is checked when it triggers.
         if reason:
             return self._reject(order, reason)
@@ -300,24 +305,47 @@ class TradingEngine:
                 continue
             px = _order_price(o)
             if o.type is OrderType.MIT:
-                if (quote.last - px) * o.side.sign <= 0:  # buy: last <= trigger; sell: last >= trigger
-                    self._trigger(o)
+                if quote.last >= px if _rises_to_trigger(o) else quote.last <= px:
+                    self._trigger(o, quote.last)
             elif o.type is OrderType.LIMIT:
                 best = self._opposite_best(o.product, o.side)
                 if best is not None and (best - px) * o.side.sign <= 0:
                     self._fill(o, px)
 
-    def _trigger(self, mit: Order) -> None:
+    def _work_limit(self, order: Order) -> None:
+        """A newly accepted limit order: fill it now if marketable, otherwise it rests."""
+        best = self._opposite_best(order.product, order.side)
+        if best is not None and (best - _order_price(order)) * order.side.sign <= 0:
+            self._fill(order, best)
+            self._check_risk()
+
+    def _trigger(self, mit: Order, now_price: int) -> None:
+        """Send the MIT's order. `now_price` is the 現價 a limit order is priced from."""
         self._end(mit, OrderStatus.TRIGGERED)
         self._emit(EventKind.ORDER, f"觸價觸發 {self._describe(mit)} 觸價 {_order_price(mit):,}", mit)
-        child = self._new_order(mit.product, mit.side, OrderType.MARKET, mit.qty,
-                                parent_id=mit.id, contract_code=mit.contract_code)
-        price = self._opposite_best(mit.product, mit.side)
-        if price is not None and self._margin_ok(mit.product, mit.side, mit.qty):
-            self._fill(child, price)
-            return
-        self._end(mit, OrderStatus.TRIGGER_FAILED, "無對手報價" if price is None else "保證金不足")
-        self._reject(child, mit.reason)
+        ok = self._margin_ok(mit.product, mit.side, mit.qty)
+        ticks = self.mit_limit_ticks
+        if ticks is None:
+            child = self._new_order(mit.product, mit.side, OrderType.MARKET, mit.qty,
+                                    parent_id=mit.id, contract_code=mit.contract_code)
+            price = self._opposite_best(mit.product, mit.side)
+            if price is not None and ok:
+                self._fill(child, price)
+                return
+            reason = "無對手報價" if price is None else "保證金不足"
+        else:
+            spec, quote = self.specs[mit.product], self.quotes[mit.product]
+            up, down = price_limits(quote.reference)
+            price = min(max(now_price + ticks * spec.tick * mit.side.sign, down), up)
+            child = self._new_order(mit.product, mit.side, OrderType.LIMIT, mit.qty, price=price,
+                                    parent_id=mit.id, contract_code=mit.contract_code)
+            if ok:
+                self._accept(child, f"觸價送出 {self._describe(child)} 限價 {price:,} {mit.qty}口")
+                self._work_limit(child)
+                return
+            reason = "保證金不足"
+        self._end(mit, OrderStatus.TRIGGER_FAILED, reason)
+        self._reject(child, reason)
         self._emit(EventKind.ORDER, f"觸價單觸發失敗 {self._describe(mit)} 觸價 {_order_price(mit):,}：{mit.reason}", mit)
 
     def _expire_orders(self, now: datetime) -> None:
@@ -397,6 +425,13 @@ class TradingEngine:
         self.events.append(event)
         for listener in self.listeners:
             listener(event)
+
+
+def _rises_to_trigger(o: Order) -> bool:
+    """True when an MIT waits for the price to rise to its trigger, False when to fall."""
+    if o.trigger_rising is not None:
+        return bool(o.trigger_rising)  # stored as 0/1 in the database
+    return o.side is Side.SELL  # saved before both directions: buy below, sell above
 
 
 def _order_price(o: Order) -> int:

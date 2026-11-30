@@ -577,6 +577,7 @@ class MainWindow(QMainWindow):
             ctx = self.ctx
             self._replay = ReplayWindow(
                 ctx.history, specs=ctx.specs, starting_balance=lambda: ctx.settings.starting_balance,
+                mit_limit_ticks=lambda: ctx.settings.mit_limit_ticks,
                 runs_dir=ctx.base_dir / "data" / "replay_runs",
                 main_account=MainAccount(ctx.storage.conn, ctx.engine, ctx.save_bars))
         self._replay.show()
@@ -590,6 +591,8 @@ class MainWindow(QMainWindow):
             self._dirty = True
             self._housekeeping()
             self.show_message("設定已儲存")
+            if self._replay is not None:
+                self._replay.apply_mit_setting()
             if dlg.source_changed:
                 self.switch_source()
 

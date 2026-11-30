@@ -7,8 +7,11 @@ Fill rules (decided with the user; see docs/dev/09-replay.md):
   - limit on the far side rests;
   - MIT whose trigger is inside [low, high] triggers at once;
   - market orders and triggered MITs fill at the bar close.
+- An MIT above the close waits for a rise to it, below the close for a fall to it.
 - Resting orders are checked against each later bar: a limit fills at its price (or at the
   bar open when the bar opens through it); an MIT triggers when the bar reaches the trigger.
+- An MIT set to send a limit order prices it from the trigger (the bar open when the bar
+  opens through it); that limit then follows the new-order rules above against the bar.
 - All products trade at the series price (the CSV only has TX).
 - The contract month comes from the data. When it changes, open positions settle at the
   last close of the old month (the data switches months a day before the calendar does).
@@ -23,7 +26,7 @@ from ..core.contracts import ContractSpec, contract_code
 from ..core.models import FillTag, Order, OrderType, Quote, Side
 from ..market.replay import Minute
 from .account import Account
-from .engine import EventKind, TradingEngine, _order_price
+from .engine import EventKind, TradingEngine, _order_price, _rises_to_trigger
 
 
 class ReplayEngine(TradingEngine):
@@ -52,29 +55,11 @@ class ReplayEngine(TradingEngine):
 
     # ==== order entry: the current bar decides ================================
 
-    def place_limit(self, product: str, side: Side, price: int, qty: int) -> Order:
-        self.sync()
-        order = self._new_order(product, side, OrderType.LIMIT, qty, price=price)
-        reason = self._validate(order, price)
-        if not reason and not self._margin_ok(product, side, qty):
-            reason = "保證金不足"
-        if reason:
-            return self._reject(order, reason)
-        self._accept(order, f"委託 {self._describe(order)} 限價 {price:,} {qty}口")
-        bar = self.bar
-        assert bar is not None  # _validate rejects before the first bar (無報價)
-        if bar.low <= price <= bar.high:
-            self._fill(order, price)
-        elif (price - (bar.high if side is Side.BUY else bar.low)) * side.sign > 0:
-            self._fill(order, bar.close)  # beyond the whole bar: like a market order
-        self._check_risk()
-        return order
-
     def place_mit(self, product: str, side: Side, trigger: int, qty: int) -> Order:
         order = super().place_mit(product, side, trigger, qty)
         bar = self.bar
         if order.is_active and bar is not None and bar.low <= trigger <= bar.high:
-            self._trigger(order)
+            self._trigger(order, trigger)
             self._check_risk()
         return order
 
@@ -89,17 +74,32 @@ class ReplayEngine(TradingEngine):
     def _opposite_best(self, product: str, side: Side) -> int | None:
         return self.bar.close if self.bar is not None else None
 
+    def _work_limit(self, order: Order) -> None:
+        """A new limit order (placed, or sent by an MIT) against the current bar."""
+        bar = self.bar
+        assert bar is not None  # _validate rejects before the first bar (無報價)
+        price, side = _order_price(order), order.side
+        if bar.low <= price <= bar.high:
+            self._fill(order, price)
+        elif (price - (bar.high if side is Side.BUY else bar.low)) * side.sign > 0:
+            self._fill(order, bar.close)  # beyond the whole bar: like a market order
+        self._check_risk()
+
     def _match_bar(self, bar: Minute) -> None:
         for o in sorted(self.active_orders(), key=lambda o: o.id):
             if not o.is_active:
                 continue
             px = _order_price(o)
+            if o.type is OrderType.MIT:
+                rising = _rises_to_trigger(o)
+                if bar.high >= px if rising else bar.low <= px:
+                    gapped = bar.open > px if rising else bar.open < px
+                    self._trigger(o, bar.open if gapped else px)
+                continue
             reached = bar.low <= px if o.side is Side.BUY else bar.high >= px
             if not reached:
                 continue
-            if o.type is OrderType.MIT:
-                self._trigger(o)
-            elif o.type is OrderType.LIMIT:
+            if o.type is OrderType.LIMIT:
                 gapped = (px - bar.open) * o.side.sign > 0  # opened through the limit: better price
                 self._fill(o, bar.open if gapped else px)
 

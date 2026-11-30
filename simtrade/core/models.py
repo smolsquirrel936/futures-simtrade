@@ -67,9 +67,11 @@ class Order:
     session: Session
     price: int | None = None          # limit price
     trigger_price: int | None = None  # MIT trigger
+    trigger_rising: bool | None = None  # MIT: True fires when last >= trigger, False when <=
+                                       # (None: saved before both directions existed)
     status: OrderStatus = OrderStatus.WORKING
     filled_qty: int = 0
-    parent_id: int | None = None      # market order spawned by an MIT
+    parent_id: int | None = None      # order sent by a triggered MIT
     reason: str = ""                  # rejection / cancel reason
     end_time: datetime | None = None  # when it stopped being active (filled, cancelled, expired, ...)
 

@@ -85,8 +85,34 @@ def test_mit_outside_range_waits_then_fills_at_that_bars_close(eng):
     assert fills(eng) == [("TMF", Side.SELL, 20_020, 1)]
 
 
-def test_mit_direction_still_checked_against_close(eng):
-    assert eng.place_mit("TMF", Side.BUY, 20_006, 1).reason == "買進觸價須低於成交價"
+def test_mit_at_the_close_is_rejected(eng):
+    assert eng.place_mit("TMF", Side.BUY, 20_005, 1).reason == "觸價不可等於成交價"
+
+
+def test_buy_mit_above_the_range_waits_for_a_rise(eng):
+    mit = eng.place_mit("TMF", Side.BUY, 20_030, 1)
+    eng.advance(bar(1, 20_000, 20_010, 19_950, 19_960), 20_000, 200)  # falls: no trigger
+    assert mit.status is OrderStatus.PENDING
+    eng.advance(bar(2, 19_970, 20_035, 19_965, 20_025), 20_000, 300)
+    assert mit.status is OrderStatus.TRIGGERED
+    assert fills(eng) == [("TMF", Side.BUY, 20_025, 1)]
+
+
+def test_mit_limit_priced_from_trigger_then_follows_the_bar(eng):
+    eng.mit_limit_ticks = 3
+    mit = eng.place_mit("TMF", Side.SELL, 19_980, 1)    # below the range: waits for a fall
+    eng.advance(bar(1, 19_990, 19_995, 19_970, 19_975), 20_000, 200)
+    child = next(o for o in eng.orders.values() if o.parent_id == mit.id)
+    assert child.price == 19_977                        # 19,980 - 3 ticks, inside the bar
+    assert fills(eng) == [("TMF", Side.SELL, 19_977, 1)]
+
+
+def test_mit_limit_after_a_gap_is_priced_from_the_open(eng):
+    eng.mit_limit_ticks = 0
+    mit = eng.place_mit("TMF", Side.BUY, 20_020, 1)
+    eng.advance(bar(1, 20_050, 20_060, 20_040, 20_055), 20_000, 200)  # opens above the trigger
+    child = next(o for o in eng.orders.values() if o.parent_id == mit.id)
+    assert child.price == 20_050 and child.status is OrderStatus.FILLED
 
 
 def test_orders_expire_when_the_session_changes(eng):
