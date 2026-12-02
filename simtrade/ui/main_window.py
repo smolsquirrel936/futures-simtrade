@@ -21,6 +21,7 @@ from .replay_window import MainAccount, ReplayWindow
 from .common import CELL_ACTIONS
 from .common import chip as _chip
 from .common import pnl_color as _pnl_color
+from .common import set_order_total as _set_order_total
 from .common import set_text as _set
 from .common import value_label as _value
 from .ladder import (
@@ -156,9 +157,12 @@ class MainWindow(QMainWindow):
 
         v.addWidget(self.ladder, 1)
 
-        # totals row
+        # totals row: unfilled lots above each 刪 button, 委量 totals in the middle
         totals = self._seven_columns()
         self.lbl_bid_total, self.lbl_diff, self.lbl_ask_total = _value(), _value(), _value()
+        self.lbl_order_totals = {col: _value() for col in CELL_ACTIONS}
+        for col, label in self.lbl_order_totals.items():
+            totals.addWidget(label, 0, col)
         totals.addWidget(self.lbl_bid_total, 0, 2)
         totals.addWidget(self.lbl_diff, 0, 3)
         totals.addWidget(self.lbl_ask_total, 0, 4)
@@ -302,12 +306,13 @@ class MainWindow(QMainWindow):
         q = eng.quotes.get(p)
         pos = acct.position(p)
         avg = acct.avg_price(p)
+        cols = {col: eng.qty_by_price(p, side, type_) for col, (side, type_) in CELL_ACTIONS.items()}
         self.model.update(
-            q,
-            eng.qty_by_price(p, Side.BUY, OrderType.LIMIT), eng.qty_by_price(p, Side.SELL, OrderType.LIMIT),
-            eng.qty_by_price(p, Side.BUY, OrderType.MIT), eng.qty_by_price(p, Side.SELL, OrderType.MIT),
+            q, cols[COL_BUY_ORD], cols[COL_SELL_ORD], cols[COL_BUY_MIT], cols[COL_SELL_MIT],
             round(avg) if avg is not None else None,
         )
+        for col, label in self.lbl_order_totals.items():
+            _set_order_total(label, cols[col])
         if q is not None:
             chg = q.last - q.reference
             arrow = "▲" if chg > 0 else "▼" if chg < 0 else ""

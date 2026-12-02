@@ -38,6 +38,12 @@ def set_text(label: QLabel, text: str, color: str = theme.TEXT) -> None:
         label.setStyleSheet(f"color: {color};")
 
 
+def set_order_total(label: QLabel, qty_by_price: dict[int, int]) -> None:
+    """Unfilled lots of one ladder column, shown above its 刪 button; blank when there are none."""
+    total = sum(qty_by_price.values())
+    set_text(label, str(total) if total else "")
+
+
 def pnl_color(v: float | int) -> str:
     return theme.UP if v > 0 else theme.DOWN if v < 0 else theme.TEXT
 

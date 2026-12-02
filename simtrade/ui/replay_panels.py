@@ -20,8 +20,10 @@ from ..trading.engine import Event, EventKind
 from ..trading.replay_engine import ReplayEngine
 from ..trading.review import ReviewState
 from . import theme
-from .common import CELL_ACTIONS, chip_grid, pnl_color, set_text, seven_columns, value_label
-from .ladder import LadderModel, LadderView
+from .common import (CELL_ACTIONS, chip_grid, pnl_color, set_order_total, set_text, seven_columns,
+                     value_label)
+from .ladder import (COL_BUY_MIT, COL_BUY_ORD, COL_SELL_MIT, COL_SELL_ORD, LadderModel,
+                     LadderView)
 
 _CONTRACT = re.compile(r"\b([A-Z]{3})[A-L]\d\b")
 TABLE_QSS = f"""
@@ -98,6 +100,12 @@ class TradePanel(QWidget):
         v.addLayout(title)
         v.addWidget(self.ladder, 1)
 
+        totals = seven_columns()  # unfilled lots above each 刪 button
+        self.lbl_order_totals = {col: value_label() for col in CELL_ACTIONS}
+        for col, label in self.lbl_order_totals.items():
+            totals.addWidget(label, 0, col)
+        v.addLayout(totals)
+
         buttons = seven_columns()
         for col, (text, tip, fn, name) in enumerate((
             ("觸買刪", "刪除全部買進觸價單", lambda: self._cancel(Side.BUY, OrderType.MIT), None),
@@ -168,17 +176,20 @@ class TradePanel(QWidget):
                           self.lbl_range, self.lbl_equity, self.lbl_available, self.lbl_risk,
                           self.lbl_unrealized, self.lbl_realized, self.lbl_cash):
                 set_text(label, "—")
+            for label in self.lbl_order_totals.values():
+                set_text(label, "")
             return
         p, acct = self.current_product, eng.account
         q, bar = eng.quotes.get(p), eng.bar
         avg = acct.avg_price(p)
+        cols = {col: eng.qty_by_price(p, side, type_) for col, (side, type_) in CELL_ACTIONS.items()}
         self.model.update(
-            q,
-            eng.qty_by_price(p, Side.BUY, OrderType.LIMIT), eng.qty_by_price(p, Side.SELL, OrderType.LIMIT),
-            eng.qty_by_price(p, Side.BUY, OrderType.MIT), eng.qty_by_price(p, Side.SELL, OrderType.MIT),
+            q, cols[COL_BUY_ORD], cols[COL_SELL_ORD], cols[COL_BUY_MIT], cols[COL_SELL_MIT],
             round(avg) if avg is not None else None,
             (bar.low, bar.high) if bar is not None and q is not None else None,
         )
+        for col, label in self.lbl_order_totals.items():
+            set_order_total(label, cols[col])
         if q is not None:
             chg = q.last - q.reference
             arrow = "▲" if chg > 0 else "▼" if chg < 0 else ""
